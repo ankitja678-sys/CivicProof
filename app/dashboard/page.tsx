@@ -117,6 +117,18 @@ export default function DashboardPage() {
   function formatStatus(status: string) {
     return status.replaceAll("_", " ");
   }
+  function getStatusStyle(status: string) {
+  switch (status) {
+    case "verified":
+      return "bg-cyan-950 text-cyan-400";
+    case "resolved":
+      return "bg-green-950 text-green-400";
+    case "rejected":
+      return "bg-red-950 text-red-400";
+    default:
+      return "bg-amber-950 text-amber-400";
+  }
+}
 
   return (
     <main className="min-h-screen bg-[#020617] px-4 py-10 text-white">
@@ -209,9 +221,13 @@ export default function DashboardPage() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <h3 className="text-xl font-bold">{report.category}</h3>
 
-                  <span className="rounded-full bg-amber-950 px-3 py-1 text-xs font-semibold capitalize text-amber-400">
-                    {formatStatus(report.status)}
-                  </span>
+                  <span
+  className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${getStatusStyle(
+    report.status
+  )}`}
+>
+  {formatStatus(report.status)}
+</span>
                 </div>
 
                 <p className="mt-4 text-slate-300">
