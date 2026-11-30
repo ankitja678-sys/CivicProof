@@ -1,10 +1,11 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import AIInsightBadge from "@/components/AIInsightBadge";
+import type { AIAnalysisResult } from "@/lib/gemini";
 
 type HistoryItem = {
   id: string;
@@ -25,6 +26,9 @@ type Report = {
   evidence_path: string | null;
   evidence_url: string | null;
   history: HistoryItem[];
+  // AI fields — nullable; present only when analysis was performed at submission
+  ai_severity: AIAnalysisResult["severity"] | null;
+  ai_priority: AIAnalysisResult["priority"] | null;
 };
 
 export default function DashboardPage() {
@@ -52,7 +56,7 @@ export default function DashboardPage() {
         const { data, error: reportsError } = await supabase
           .from("civic_reports")
           .select(
-            "id, category, description, location, status, created_at, evidence_path"
+            "id, category, description, location, status, created_at, evidence_path, ai_severity, ai_priority"
           )
           .eq("user_id", authData.user.id)
           .order("created_at", { ascending: false });
@@ -328,6 +332,17 @@ export default function DashboardPage() {
                 <p className="mt-4 leading-7 text-slate-300">
                   {report.description}
                 </p>
+
+                {/* AI severity + priority badges — compact, shown when available.
+                    summary is intentionally omitted here for a cleaner user view. */}
+                {report.ai_severity && report.ai_priority && (
+                  <div className="mt-4">
+                    <AIInsightBadge
+                      severity={report.ai_severity}
+                      priority={report.ai_priority}
+                    />
+                  </div>
+                )}
 
                 <p className="mt-3 text-sm text-slate-400">
                   Location: {report.location}

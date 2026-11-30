@@ -1,10 +1,11 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import AIInsightBadge from "@/components/AIInsightBadge";
+import type { AIAnalysisResult } from "@/lib/gemini";
 
 type Report = {
   id: string;
@@ -16,6 +17,11 @@ type Report = {
   created_at: string;
   evidence_path: string | null;
   evidence_url: string | null;
+  // AI fields — nullable; present only when analysis was performed at submission
+  ai_category: string | null;
+  ai_severity: AIAnalysisResult["severity"] | null;
+  ai_priority: AIAnalysisResult["priority"] | null;
+  ai_summary: string | null;
 };
 
 const STATUSES = ["pending", "verified", "resolved", "rejected"];
@@ -50,7 +56,7 @@ export default function AdminPage() {
         const { data, error: queryError } = await supabase
           .from("civic_reports")
           .select(
-            "id, user_id, category, description, location, status, created_at, evidence_path"
+            "id, user_id, category, description, location, status, created_at, evidence_path, ai_category, ai_severity, ai_priority, ai_summary"
           )
           .order("created_at", { ascending: false });
 
@@ -104,6 +110,7 @@ export default function AdminPage() {
     };
   }, [router]);
 
+  // Status update — unchanged; AI fields have no effect on this logic
   async function updateStatus(reportId: string, newStatus: string) {
     setUpdatingId(reportId);
     setError("");
@@ -230,6 +237,18 @@ export default function AdminPage() {
                 {report.description}
               </p>
 
+              {/* AI insight — shown when analysis was performed at submission.
+                  Labelled as suggestion only; has no effect on admin controls. */}
+              {report.ai_severity && report.ai_priority && report.ai_summary && (
+                <div className="mt-5">
+                  <AIInsightBadge
+                    severity={report.ai_severity}
+                    priority={report.ai_priority}
+                    summary={report.ai_summary}
+                  />
+                </div>
+              )}
+
               <p className="mt-4 break-all text-xs text-slate-500">
                 Report ID: {report.id}
               </p>
@@ -267,6 +286,7 @@ export default function AdminPage() {
                 </p>
               )}
 
+              {/* Status update — unchanged; admin retains full control */}
               <div className="mt-6 border-t border-slate-800 pt-5">
                 <label className="mb-2 block text-sm font-semibold text-slate-300">
                   Update Report Status

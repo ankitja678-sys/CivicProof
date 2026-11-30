@@ -1,17 +1,28 @@
-
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import AIInsightBadge from "@/components/AIInsightBadge";
+import type { AIAnalysisResult } from "@/lib/gemini";
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
+const CATEGORIES = [
+  "Road Damage",
+  "Garbage Accumulation",
+  "Broken Streetlight",
+  "Water Leakage",
+  "Drainage Problem",
+  "Other",
+] as const;
+
 export default function ReportPage() {
   const router = useRouter();
 
+  // --- Existing state (unchanged) ---
   const [category, setCategory] = useState("Road Damage");
   const [description, setDescription] = useState("");
   const [location, setLocation] = useState("");
@@ -22,6 +33,16 @@ export default function ReportPage() {
   const [error, setError] = useState("");
   const [reportId, setReportId] = useState("");
 
+  // --- AI analysis state (new) ---
+  const [aiResult, setAiResult] = useState<AIAnalysisResult | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState("");
+  // Snapshot of the description + category that produced the current aiResult.
+  // Used to detect staleness before saving.
+  const [analyzedDescription, setAnalyzedDescription] = useState("");
+  const [analyzedCategory, setAnalyzedCategory] = useState("");
+
+  // --- Existing auth check (unchanged) ---
   useEffect(() => {
     const supabase = createClient();
     let cancelled = false;
@@ -49,6 +70,7 @@ export default function ReportPage() {
     };
   }, [router]);
 
+  // --- Existing photo preview (unchanged) ---
   useEffect(() => {
     if (!photo) {
       setPreviewUrl("");
@@ -61,6 +83,7 @@ export default function ReportPage() {
     return () => URL.revokeObjectURL(url);
   }, [photo]);
 
+  // --- Existing photo validation (unchanged) ---
   function handlePhotoChange(file: File | null) {
     setError("");
 
@@ -84,6 +107,55 @@ export default function ReportPage() {
     setPhoto(file);
   }
 
+  // --- AI analysis (new) ---
+  async function analyzeWithAI() {
+    setAiLoading(true);
+    setAiError("");
+    setAiResult(null);
+
+    try {
+      const res = await fetch("/api/analyze-report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description, category }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.error ?? "AI analysis failed.");
+      }
+
+      setAiResult(data as AIAnalysisResult);
+      // Snapshot the inputs that produced this result
+      setAnalyzedDescription(description);
+      setAnalyzedCategory(category);
+      // Pre-fill category with AI suggestion — user can still override
+      setCategory(data.suggested_category);
+    } catch (err) {
+      setAiError(
+        err instanceof Error ? err.message : "AI analysis unavailable."
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  // Clear stale AI result when description changes (Points 4 & 5)
+  function handleDescriptionChange(value: string) {
+    setDescription(value);
+    setAiResult(null);
+    setAiError("");
+  }
+
+  // Clear stale AI result when category changes (Points 4 & 5)
+  function handleCategoryChange(value: string) {
+    setCategory(value);
+    setAiResult(null);
+    setAiError("");
+  }
+
+  // --- Existing submit (additive only — AI fields appended, no existing logic changed) ---
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
@@ -129,7 +201,15 @@ export default function ReportPage() {
         }
       }
 
-      // 4. Save report linked to authenticated user
+      // 4. Guard against saving a stale AI result.
+      //    If the user edited description or category after analysis, the
+      //    result no longer corresponds to the current form values.
+      const aiResultIsStale =
+        aiResult !== null &&
+        (description !== analyzedDescription ||
+          category !== analyzedCategory);
+
+      // 5. Save report linked to authenticated user
       const { error: insertError } = await supabase
         .from("civic_reports")
         .insert({
@@ -140,13 +220,21 @@ export default function ReportPage() {
           location: location.trim(),
           evidence_path: uploadedPath,
           status: "pending",
+          // AI fields — only included when analysis was performed and is not stale
+          ...(aiResult && !aiResultIsStale && {
+            ai_category: aiResult.suggested_category,
+            ai_severity: aiResult.severity,
+            ai_priority: aiResult.priority,
+            ai_summary: aiResult.summary,
+            ai_analyzed_at: new Date().toISOString(),
+          }),
         });
 
       if (insertError) {
         throw new Error(`Report save failed: ${insertError.message}`);
       }
 
-      // 5. Show confirmation
+      // 6. Show confirmation
       setReportId(id);
     } catch (err: unknown) {
       console.error("REPORT SUBMISSION FAILED:", err);
@@ -179,6 +267,10 @@ export default function ReportPage() {
     setPhoto(null);
     setError("");
     setReportId("");
+    setAiResult(null);
+    setAiError("");
+    setAnalyzedDescription("");
+    setAnalyzedCategory("");
   }
 
   if (checkingAuth) {
@@ -273,6 +365,7 @@ export default function ReportPage() {
           onSubmit={handleSubmit}
           className="space-y-6 rounded-3xl border border-slate-800 bg-slate-900/70 p-8"
         >
+          {/* Category — clearing AI result on change */}
           <div>
             <label htmlFor="category" className="mb-2 block font-medium">
               Issue Category
@@ -281,18 +374,16 @@ export default function ReportPage() {
             <select
               id="category"
               value={category}
-              onChange={(event) => setCategory(event.target.value)}
+              onChange={(event) => handleCategoryChange(event.target.value)}
               className="w-full rounded-xl border border-slate-700 bg-slate-950 p-4"
             >
-              <option>Road Damage</option>
-              <option>Garbage Accumulation</option>
-              <option>Broken Streetlight</option>
-              <option>Water Leakage</option>
-              <option>Drainage Problem</option>
-              <option>Other</option>
+              {CATEGORIES.map((cat) => (
+                <option key={cat}>{cat}</option>
+              ))}
             </select>
           </div>
 
+          {/* Description — clearing AI result on change */}
           <div>
             <label htmlFor="description" className="mb-2 block font-medium">
               Description
@@ -305,7 +396,9 @@ export default function ReportPage() {
               maxLength={1000}
               rows={5}
               value={description}
-              onChange={(event) => setDescription(event.target.value)}
+              onChange={(event) =>
+                handleDescriptionChange(event.target.value)
+              }
               placeholder="Describe the civic issue..."
               className="w-full rounded-xl border border-slate-700 bg-slate-950 p-4"
             />
@@ -315,6 +408,37 @@ export default function ReportPage() {
             </p>
           </div>
 
+          {/* AI Analyze button — shown once description meets minimum length */}
+          {description.length >= 10 && (
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={analyzeWithAI}
+                disabled={aiLoading}
+                className="rounded-full border border-emerald-500/50 bg-emerald-500/10 px-5 py-2.5 text-sm font-semibold text-emerald-400 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {aiLoading ? "Analyzing..." : "✦ Analyze with AI"}
+              </button>
+
+              {/* AI error — informational only, does not block submission */}
+              {aiError && (
+                <p className="rounded-xl border border-amber-500/30 bg-amber-950/40 px-4 py-3 text-sm text-amber-300">
+                  {aiError}
+                </p>
+              )}
+
+              {/* AI result badge */}
+              {aiResult && (
+                <AIInsightBadge
+                  severity={aiResult.severity}
+                  priority={aiResult.priority}
+                  summary={aiResult.summary}
+                />
+              )}
+            </div>
+          )}
+
+          {/* Location (unchanged) */}
           <div>
             <label htmlFor="location" className="mb-2 block font-medium">
               Issue Location
@@ -332,6 +456,7 @@ export default function ReportPage() {
             />
           </div>
 
+          {/* Photo (unchanged) */}
           <div>
             <label htmlFor="photo" className="mb-2 block font-medium">
               Evidence Photo (Optional)
@@ -370,6 +495,7 @@ export default function ReportPage() {
             )}
           </div>
 
+          {/* Form error (unchanged) */}
           {error && (
             <div
               role="alert"
